@@ -1,5 +1,5 @@
 #!/usr/bin/env python
-"""Ядро Гига Писаря: распознавание речи моделью GigaAM v3 в формате ONNX.
+"""Ядро Гига Писаря: распознавание речи моделью GigaAM v4 (или v3) в формате ONNX.
 
 Один и тот же движок для всех трёх оболочек — командной строки, сервера
 и маковского приложения. Считает на процессоре, в сеть ничего не уходит.
@@ -10,7 +10,9 @@
 это же и будет образцом, если ядро когда-нибудь перепишут на Swift.
 
 Порядок работы: звук → лог-мел-признаки → энкодер → жадное декодирование
-RNN-T (декодер и джойнт по кадрам) → склейка кусочков слов токенизатором.
+RNN-T → склейка кусочков слов токенизатором. У v3 декодирование идёт здесь
+же, циклом по кадрам через декодер и джойнт. У v4 энкодер сразу отдаёт
+проекции двух голов (e2e и raw), а весь цикл зашит в advance.onnx.
 """
 from __future__ import annotations
 
@@ -23,9 +25,11 @@ import wave
 import numpy as np
 
 SAMPLE_RATE = 16000
-MODEL_NAME = "v3_e2e_rnnt"
+# Первая найденная в папке. v4 декодирует RNN-T сама внутри advance.onnx,
+# v3 разложена на decoder/joint и декодируется циклом ниже.
+MODEL_NAMES = ("v4_rnnt", "v3_e2e_rnnt")
 
-MAX_CHUNK = 24.0        # предел одного прохода модели — 25 секунд
+MAX_CHUNK = 24.0        # предел одного прохода: у v3 25 секунд, у v4 30
 SILENCE_DB = -35        # порог тишины для нарезки
 SILENCE_MIN = 0.3       # минимальная длина паузы, секунды
 MAX_SYMBOLS_PER_FRAME = 3   # столько букв максимум с одного кадра
@@ -177,7 +181,7 @@ def find_model_dir(extra: str = "") -> str:
         "/opt/gigaam/onnx_int8",
     ]
     for path in candidates:
-        if path and os.path.exists(os.path.join(path, f"{MODEL_NAME}.yaml")):
+        if path and any(os.path.exists(os.path.join(path, f"{n}.yaml")) for n in MODEL_NAMES):
             return path
     raise FileNotFoundError(
         "Не нашёл модель. Укажите папку через PISAR_MODEL_DIR или --model-dir.\n"
@@ -194,7 +198,10 @@ class Engine:
         from sentencepiece import SentencePieceProcessor
 
         self.model_dir = find_model_dir(model_dir)
-        with open(os.path.join(self.model_dir, f"{MODEL_NAME}.yaml"), encoding="utf-8") as f:
+        self.model_name = next(n for n in MODEL_NAMES
+                               if os.path.exists(os.path.join(self.model_dir, f"{n}.yaml")))
+        name = self.model_name
+        with open(os.path.join(self.model_dir, f"{name}.yaml"), encoding="utf-8") as f:
             cfg = yaml.safe_load(f)
         self.cfg = cfg
 
@@ -205,14 +212,25 @@ class Engine:
         opts.log_severity_level = 3
 
         def sess(suffix):
-            path = os.path.join(self.model_dir, f"{MODEL_NAME}_{suffix}.onnx")
+            path = os.path.join(self.model_dir, f"{name}_{suffix}.onnx")
             return rt.InferenceSession(path, providers=["CPUExecutionProvider"], sess_options=opts)
 
-        self.enc, self.pred, self.joint = sess("encoder"), sess("decoder"), sess("joint")
+        self.enc = sess("encoder")
+        self.features = Features(cfg)
+        if "onnx_fc" in cfg:
+            # v4: энкодер отдаёт проекции обеих голов, advance гоняет по ним
+            # жадный RNN-T. Берём голову e2e — с пунктуацией и заглавными.
+            self.advance = sess("advance")
+            self.head = cfg["onnx_fc"].index("e2e")
+            self.sp = SentencePieceProcessor()
+            self.sp.load(os.path.join(self.model_dir, f"{name}_e2e_tokenizer.model"))
+            return
+        self.advance = None
+        self.pred, self.joint = sess("decoder"), sess("joint")
 
         # Токенизатор ищем рядом с моделью. В yaml прописан абсолютный путь
         # с машины, где делали экспорт, — на чужой машине он не существует.
-        tok = os.path.join(self.model_dir, f"{MODEL_NAME}_tokenizer.model")
+        tok = os.path.join(self.model_dir, f"{name}_tokenizer.model")
         if not os.path.exists(tok):
             tok = cfg.get("decoding", {}).get("model_path", "")
         if not tok or not os.path.exists(tok):
@@ -223,7 +241,6 @@ class Engine:
         self.blank_id = len(self.sp)
         self.pred_hidden = int(cfg["head"]["decoder"]["pred_hidden"])
         self.pred_layers = int(cfg["head"]["decoder"]["pred_rnn_layers"])
-        self.features = Features(cfg)
 
     # ── распознавание одной волны (не длиннее предела модели)
     def transcribe_wave(self, wav: np.ndarray) -> str:
@@ -237,6 +254,11 @@ class Engine:
             [n.name for n in self.enc.get_outputs()],
             {n.name: v for n, v in zip(self.enc.get_inputs(), [feats, lens])},
         )
+        if self.advance is not None:
+            enc_len, projected = enc_out   # длины, [головы, 1, кадры, 320]
+            (tokens,) = self.advance.run(None, {"projected": projected, "lengths": enc_len})
+            row = tokens[:, self.head, 0]   # [шаги], пустые шаги помечены -1
+            return self.sp.decode(row[row >= 0].tolist())
         enc_features, enc_len = enc_out[0], int(np.asarray(enc_out[1]).reshape(-1)[0])
         return self.sp.decode(self._decode_rnnt(enc_features, enc_len))
 

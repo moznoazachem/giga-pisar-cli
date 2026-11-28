@@ -12,7 +12,18 @@
 живёт в памяти и пропадает при выключении. Ротация по размеру: два файла
 по 256 КБ. Без XDG_RUNTIME_DIR истории нет.
 
-Клавиша меняется через PISAR_KEY (имя из pynput.keyboard.Key: ctrl_r, alt_r, ...).
+Настройки через переменные среды (их можно дописать в Exec автозапуска,
+например `env PISAR_MIN_DB=-40 python hotkey.py`):
+
+  PISAR_KEY           клавиша, имя из pynput.keyboard.Key: ctrl_r, alt_r, ... (ctrl_r)
+  PISAR_CLIPBOARD_MS  через сколько вернуть старый буфер, 0 - не возвращать (300)
+  PISAR_MIN_HOLD_MS   короче - случайное нажатие, не диктовка (400)
+  PISAR_MIN_DB        тише - тишина, не распознаём: v4 на тишине и шуме
+                      выдумывает "Okay." и подобное (-35). Громкость каждой
+                      записи демон печатает в свой вывод, по ней и подбирать:
+                      порог должен быть выше фона и ниже голоса.
+                      -100 - проверку выключить.
+
 Папка с моделью ищется так же, как у pisar: PISAR_MODEL_DIR, потом model рядом.
 """
 import glob
@@ -36,11 +47,14 @@ if os.environ.get("XDG_SESSION_TYPE") != "x11":
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import giga_core
+import numpy as np
 from pynput import keyboard
 from Xlib import X, display
 
 KEY = getattr(keyboard.Key, os.environ.get("PISAR_KEY", "ctrl_r"))
-MIN_HOLD = 0.4  # короче — случайное нажатие, не диктовка
+# Не ноль: сочетания с другой клавишей приходят с held = 0 и отсекаются здесь же.
+MIN_HOLD = max(10.0, float(os.environ.get("PISAR_MIN_HOLD_MS", "400"))) / 1000
+MIN_DB = float(os.environ.get("PISAR_MIN_DB", "-35"))
 CLIPBOARD_DELAY = max(0.0, float(os.environ.get("PISAR_CLIPBOARD_MS", "300"))) / 1000
 SOUNDS = "/usr/share/sounds/freedesktop/stereo/"
 SOUND_START = SOUNDS + "audio-volume-change.oga"
@@ -195,14 +209,40 @@ def worker() -> None:
             traceback.print_exc()
 
 
+def loudness(pcm: bytes):
+    """Громкость самых громких 100 мс записи, дБ от полной шкалы, от -100.
+    None, если мерить нечего.
+
+    Окно в 100 мс, а не пик: короткий щелчок размазывается по окну и
+    слабеет, а слог речи длиннее окна и громкость держит. Хвост короче
+    окна меряется как есть."""
+    a = np.frombuffer(pcm[:len(pcm) // 2 * 2], dtype=np.int16).astype(np.float32) / 32768
+    if not len(a):
+        return None
+    windows = [a[i:i + 1600] for i in range(0, len(a), 1600)]
+    rms = max(np.sqrt((w ** 2).mean()) for w in windows)
+    return max(-100.0, float(20 * np.log10(rms + 1e-10)))
+
+
 def transcribe(raw: str, wav: str, held: float, enter: bool) -> None:
-    with open(raw, "rb") as f, wave.open(wav, "wb") as w:
+    with open(raw, "rb") as f:
+        pcm = f.read()
+    # Первые 0,3 с не меряем: туда попадает стартовый звук из динамиков,
+    # в микрофоне он громче фона (замерено -36 дБ при фоне -44, звук
+    # укладывается в 300 мс). Запись короче - распознаём без проверки,
+    # как до неё.
+    db = loudness(pcm[int(0.3 * 16000) * 2:])
+    level = "коротко, без проверки" if db is None else f"{db:.1f} дБ"
+    if db is not None and db < MIN_DB:
+        print(f"{held:.1f}s, {level}, тишина (порог {MIN_DB:.1f})", flush=True)
+        return
+    with wave.open(wav, "wb") as w:
         w.setnchannels(1)
         w.setsampwidth(2)
         w.setframerate(16000)
-        w.writeframes(f.read())
+        w.writeframes(pcm)
     text = engine.transcribe(wav)
-    print(f"{held:.1f}s, {len(text)} симв.", flush=True)
+    print(f"{held:.1f}s, {level}, {len(text)} симв.", flush=True)
     if not text:
         return
     history.info(text)

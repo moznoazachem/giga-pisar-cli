@@ -28,7 +28,7 @@ def проверить_признаки(engine, wav):
     import torch
 
     cfg = omegaconf.OmegaConf.load(
-        os.path.join(engine.model_dir, f"{giga_core.MODEL_NAME}.yaml"))
+        os.path.join(engine.model_dir, f"{engine.model_name}.yaml"))
     эталон = hydra.utils.instantiate(cfg.preprocessor)
 
     x = torch.from_numpy(wav).float().unsqueeze(0)
@@ -66,14 +66,16 @@ def куски(путь, tmp, prefix):
     return части
 
 
-def эталонный_текст(model_dir, наборы):
+def эталонный_текст(engine, наборы):
     """Тот же ONNX и те же куски, но через библиотеку gigaam."""
     from gigaam.onnx_utils import infer_onnx, load_onnx
 
-    sessions, cfg = load_onnx(model_dir, giga_core.MODEL_NAME)
+    sessions, cfg = load_onnx(engine.model_dir, engine.model_name)
     плоско = [c for набор in наборы for c in набор]
     тексты = infer_onnx([giga_core.read_wav(c) for c in плоско],
                         cfg, sessions, batch_size=1, progress=False)
+    if isinstance(тексты, dict):   # v4: две головы, ядро берет e2e
+        тексты = тексты["e2e"]
     итог, поз = [], 0
     for набор in наборы:
         куски_текста = тексты[поз:поз + len(набор)]
@@ -99,7 +101,7 @@ def main():
 
     print("Загружаю наше ядро...")
     engine = giga_core.Engine()
-    print(f"модель: {engine.model_dir}\n")
+    print(f"модель: {engine.model_name}, {engine.model_dir}\n")
 
     все_хорошо = True
     пары, пары_имена = [], []
@@ -115,7 +117,7 @@ def main():
     print("── 2. Итоговый текст (наше ядро против библиотеки, на тех же кусках)")
     with tempfile.TemporaryDirectory() as tmp:
         наборы = [куски(путь, tmp, f"f{i}") for i, путь in enumerate(файлы)]
-        эталон = эталонный_текст(engine.model_dir, наборы)
+        эталон = эталонный_текст(engine, наборы)
         for путь, набор, ожидалось in zip(файлы, наборы, эталон):
             получилось = " ".join(
                 t for t in (engine.transcribe_wave(giga_core.read_wav(c)) for c in набор) if t
