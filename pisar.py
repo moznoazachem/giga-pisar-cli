@@ -1,5 +1,5 @@
 #!/usr/bin/env python
-"""Гига Писарь — распознавание русской речи через GigaAM v3 (ONNX, процессор).
+"""Гига Писарь — распознавание русской речи через GigaAM v4 (ONNX, процессор).
 
     pisar запись.ogg              распознать файл, вывести текст
     pisar a.m4a b.wav c.mp3       несколько файлов подряд
@@ -19,8 +19,8 @@
 режет по паузам между фразами, а не посреди слова, и склеивает результат.
 Работает целиком на своей машине — в сеть ничего не уходит.
 
-Папка с моделью берётся из PISAR_MODEL_DIR, иначе из /opt/gigaam/onnx_int8,
-иначе из папки model рядом со скриптом.
+Папка с моделью берётся из --model-dir, иначе из PISAR_MODEL_DIR, иначе из
+папки model рядом со скриптом, иначе из /opt/gigaam/onnx_int8.
 """
 import contextlib
 import json
@@ -68,7 +68,7 @@ def serve(model_dir: str, host: str = HOST, port: int = PORT) -> None:
     print("[писарь] загружаю модель...", file=sys.stderr, flush=True)
     engine = giga_core.Engine(model_dir)
     замок = threading.Lock()
-    print(f"[писарь] готов: http://{host}:{port}  (модель: {engine.model_dir})",
+    print(f"[писарь] готов: http://{host}:{port}  (модель: {engine.model_name}, {engine.model_dir})",
           file=sys.stderr, flush=True)
 
     class Обработчик(BaseHTTPRequestHandler):
@@ -87,7 +87,7 @@ def serve(model_dir: str, host: str = HOST, port: int = PORT) -> None:
 
         def do_GET(self):
             if self.path.rstrip("/") in ("/health", "/v1/health"):
-                self._ответ(200, {"status": "ok", "model": giga_core.MODEL_NAME})
+                self._ответ(200, {"status": "ok", "model": engine.model_name})
             else:
                 self._ответ(404, {"error": "нет такого адреса"})
 

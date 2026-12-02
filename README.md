@@ -16,7 +16,8 @@ $ pisar recording.ogg
 Under the hood — [GigaAM v3](https://github.com/salute-developers/GigaAM) by the
 GigaChat team, the best open model for Russian to date. It ships here converted
 to ONNX and quantized to int8, so it runs on an ordinary server with no GPU
-and weighs 309 MB instead of a gigabyte (204 MB archived).
+and weighs 309 MB instead of a gigabyte (204 MB archived). The core also runs
+GigaAM v4 if its files are in the model folder, see the pitfalls below.
 
 ### One core, three shells
 
@@ -124,6 +125,11 @@ comes back after login.
   in memory, rotates at 256 KB and is gone after shutdown. Without
   `XDG_RUNTIME_DIR` no history is kept;
 - a different key: `PISAR_KEY=alt_r` (any `pynput.keyboard.Key` name);
+- presses shorter than 400 ms are ignored, change with `PISAR_MIN_HOLD_MS`;
+- recordings quieter than -35 dBFS are treated as silence and not
+  recognized, change with `PISAR_MIN_DB` (`-100` turns the check off). The
+  log shows the level of every recording, the threshold should sit between
+  your background noise and your voice;
 - log: `$XDG_RUNTIME_DIR/pisar-hotkey.log` (or `~/.cache/pisar-hotkey.log`);
 - to turn it off, remove `~/.config/autostart/giga-pisar.desktop`.
 
@@ -197,6 +203,24 @@ suspending. Nobody reads the sound until the key is held, and no "microphone
 in use" indicator shows up, but the card stays powered, which costs some
 battery. Delete `~/.config/wireplumber/*/51-pisar-mic-nosuspend.*` to undo.
 
+**GigaAM v4 exports differently.** v3 came as encoder, decoder and joint, and
+the core ran the RNN-T loop itself. The v4 export is an encoder that outputs
+projections for two heads (`e2e` with punctuation and `raw` without) plus
+`advance.onnx` with the whole greedy loop inside, empty steps marked `-1`. The
+core picks the model by the yaml it finds, v4 first, so a v3 folder keeps
+working. `scripts/экспорт_v4.py` builds the v4 folder, the encoder is
+quantized to int8 like v3 (240 MB instead of 953, same text on our test
+recordings).
+
+**v4 makes up text from silence.** On noise or a press with nothing said it
+returns "Okay.", "Yeah.", "Mm-hmm.", v3 returned an empty string. The
+reference `gigaam` gives the same, so it is the model. The dictation daemon
+now skips recordings below `PISAR_MIN_DB`. The level is measured over the
+loudest 100 ms window rather than the peak, so a short click does not pass.
+The first 0.3 s are not measured: the start sound from the speakers gets into
+the microphone (-36 dBFS against -44 background on our machine, it fits in
+300 ms) and alone was enough to pass the threshold.
+
 ### Related project
 
 [Giga Pisar for macOS](https://github.com/moznoazachem/giga-pisar) — dictation on
@@ -223,7 +247,8 @@ $ pisar запись.ogg
 Под капотом — [GigaAM v3](https://github.com/salute-developers/GigaAM) от команды
 GigaChat, лучшая на сегодня открытая модель для русского языка. Она переведена
 в формат ONNX и сжата до int8, поэтому работает на обычном сервере без видеокарты
-и весит 309 МБ вместо гигабайта (204 МБ в архиве).
+и весит 309 МБ вместо гигабайта (204 МБ в архиве). Ядро умеет и GigaAM v4,
+если ее файлы лежат в папке модели, подробности в граблях ниже.
 
 ### Одно ядро, три оболочки
 
@@ -331,6 +356,11 @@ curl -fsSL .../install.sh | bash -s -- --hotkey
   в памяти, ротируется по 256 КБ и пропадает при выключении. Без
   `XDG_RUNTIME_DIR` история не ведётся;
 - другая клавиша — `PISAR_KEY=alt_r` (любое имя из `pynput.keyboard.Key`);
+- нажатия короче 400 мс не считаются диктовкой, меняется через
+  `PISAR_MIN_HOLD_MS`;
+- запись тише -35 дБ считается тишиной и не распознается, порог меняется
+  через `PISAR_MIN_DB` (`-100` выключает проверку). В логе видна громкость
+  каждой записи, порог ставить между фоном и голосом;
 - лог — `$XDG_RUNTIME_DIR/pisar-hotkey.log` (или `~/.cache/pisar-hotkey.log`);
 - выключить — удалить `~/.config/autostart/giga-pisar.desktop`.
 
@@ -402,6 +432,22 @@ WirePlumber, которое не даёт микрофонам засыпать.
 не зажата клавиша, и значка «микрофон используется» нет, но карта не спит —
 это немного батареи. Вернуть как было — удалить
 `~/.config/wireplumber/*/51-pisar-mic-nosuspend.*`.
+
+**GigaAM v4 экспортируется иначе.** v3 приходила энкодером, декодером и джойнтом,
+и цикл RNN-T ядро крутило само. У v4 после экспорта энкодер сразу отдает
+проекции двух голов (`e2e` с пунктуацией и `raw` без нее), а весь жадный цикл
+зашит в `advance.onnx`, пустые шаги помечены `-1`. Ядро выбирает модель по
+найденному yaml, сначала v4, так что папка с v3 работает как раньше. Папку
+с v4 собирает `scripts/экспорт_v4.py`, энкодер сжат до int8, как у v3 (240 МБ
+вместо 953, текст на наших проверочных записях тот же).
+
+**v4 выдумывает текст из тишины.** На шуме или пустом нажатии она отдает
+"Okay.", "Yeah.", "Mm-hmm.", а v3 возвращала пустую строку. Эталонная `gigaam`
+дает то же самое, значит это модель. Демон диктовки теперь не распознает
+записи тише `PISAR_MIN_DB`. Громкость меряется по самому громкому окну в
+100 мс, а не по пику, чтобы короткий щелчок не проходил. Первые 0,3 с не
+меряются: стартовый звук из динамиков попадает в микрофон (у нас -36 дБ при
+фоне -44, укладывается в 300 мс) и один проходил порог.
 
 ### Родственный проект
 
