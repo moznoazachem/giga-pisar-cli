@@ -17,6 +17,7 @@ RNN-T → склейка кусочков слов токенизатором. �
 from __future__ import annotations
 
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -28,6 +29,25 @@ SAMPLE_RATE = 16000
 # Первая найденная в папке. v4 декодирует RNN-T сама внутри advance.onnx,
 # v3 разложена на decoder/joint и декодируется циклом ниже.
 MODEL_NAMES = ("v4_rnnt", "v3_e2e_rnnt")
+
+_DASH = "[\u2014\u2013]"
+_DASH_RULES = [(re.compile(p), w) for p, w in (
+    (rf"(?<=\d){_DASH}(?=\d)", "-"),
+    (rf"^\s*{_DASH}\s*", ""),
+    (rf"\s*{_DASH}\s*$", ""),
+    (rf"(?<=[,.!?…:;])\s*{_DASH}\s*", " "),
+    (rf"\s*{_DASH}\s*", ", "),
+)]
+
+
+def without_dashes(text: str) -> str:
+    """v4 writes long dashes, v3 never did. A dash between words becomes a comma, a dash
+    next to other punctuation or at an edge of the text just goes, "5\u201410" becomes "5-10"."""
+    if "\u2014" not in text and "\u2013" not in text:
+        return text
+    for rule, replacement in _DASH_RULES:
+        text = rule.sub(replacement, text)
+    return text
 
 MAX_CHUNK = 24.0        # предел одного прохода: у v3 25 секунд, у v4 30
 SILENCE_DB = -35        # порог тишины для нарезки
@@ -316,4 +336,4 @@ class Engine:
                     parts.append(part)
 
             texts = [self.transcribe_wave(read_wav(p)) for p in parts]
-        return " ".join(t for t in texts if t).strip()
+        return without_dashes(" ".join(t for t in texts if t).strip())

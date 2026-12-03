@@ -4,16 +4,19 @@
 #   bash install.sh --service [папка]  ещё и поднять сервер службой
 #   bash install.sh --hotkey [папка]   диктовка по правому Ctrl (Linux, X11)
 #   bash install.sh --hotkey --no-mic-sleep   и не усыплять микрофон
+#   bash install.sh --v3 [папка]       прежняя модель GigaAM v3 вместо v4
 set -euo pipefail
 
 SERVICE=0
 HOTKEY=0
 NO_MIC_SLEEP=0
+V3=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --service) SERVICE=1 ;;
     --hotkey) HOTKEY=1 ;;
     --no-mic-sleep) NO_MIC_SLEEP=1 ;;
+    --v3) V3=1 ;;
     --*) echo "не знаю флага $1"; exit 1 ;;
     *) break ;;
   esac
@@ -25,7 +28,15 @@ fi
 
 DEST="${1:-/opt/giga-pisar}"
 REPO="https://github.com/moznoazachem/giga-pisar-cli"
-MODEL_URL="$REPO/releases/latest/download/gigaam-v3-onnx-int8.tar.gz"
+# Ядро берёт v4, если она лежит в папке, иначе v3. Обе в одной папке не мешают
+# друг другу, поэтому повторная установка поверх v3 просто добавит v4.
+if [ "$V3" = "1" ]; then
+  MODEL_URL="$REPO/releases/download/v1.0/gigaam-v3-onnx-int8.tar.gz"
+  MODEL_NOTE="GigaAM v3, 204 МБ архив, 309 МБ на диске"
+else
+  MODEL_URL="$REPO/releases/download/v1.1/gigaam-v4-onnx-int8.tar.gz"
+  MODEL_NOTE="GigaAM v4, 164 МБ архив, 242 МБ на диске"
+fi
 
 echo "── системные пакеты"
 if command -v apt-get >/dev/null; then
@@ -56,8 +67,10 @@ echo "── зависимости (около 150 МБ)"
 # ядра и компилятор. Под X11 он не нужен: там хватает python-xlib.
 [ "$HOTKEY" = "1" ] && "$DEST/.venv/bin/pip" install -q --no-deps pynput python-xlib six
 
-echo "── модель (204 МБ архив, 309 МБ на диске)"
+echo "── модель ($MODEL_NOTE)"
 mkdir -p "$DEST/model"
+# С --v3 поверх v4: ядро предпочло бы оставшуюся v4, поэтому её файлы убираем.
+[ "$V3" = "1" ] && rm -f "$DEST"/model/v4_rnnt*
 curl -fL --progress-bar "$MODEL_URL" | tar xz -C "$DEST/model" --strip-components=1
 # Путь к токенизатору в yaml прописан с той машины, где делали экспорт.
 # Править его больше не нужно: ядро сперва ищет токенизатор рядом с моделью.

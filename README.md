@@ -13,11 +13,12 @@ $ pisar recording.ogg
 Так, значит, я могу уже говорить, да? Ну, буду говорить всякую фигню или как.
 ```
 
-Under the hood — [GigaAM v3](https://github.com/salute-developers/GigaAM) by the
-GigaChat team, the best open model for Russian to date. It ships here converted
-to ONNX and quantized to int8, so it runs on an ordinary server with no GPU
-and weighs 309 MB instead of a gigabyte (204 MB archived). The core also runs
-GigaAM v4 if its files are in the model folder, see the pitfalls below.
+Under the hood is [GigaAM v4](https://huggingface.co/ai-sage/GigaAM-v4) by the
+GigaChat team: it understands English speech on par with large modern models,
+and Russian is more accurate than in v3. It ships here converted to ONNX and
+quantized to int8, so it runs on an ordinary server with no GPU and weighs
+242 MB instead of a gigabyte (164 MB archived). The previous GigaAM v3 is still
+supported: the installer takes `--v3`, and a folder with v3 keeps working.
 
 ### One core, three shells
 
@@ -71,7 +72,9 @@ As a server too, managed by systemd:
 curl -fsSL .../install.sh | bash -s -- --service
 ```
 
-Different folder — `bash install.sh ~/giga-pisar`.
+Different folder — `bash install.sh ~/giga-pisar`. The previous model:
+`bash install.sh --v3`. Already installed with v3? Nothing changes until you run
+the installer again: it adds v4 next to v3 and the core switches to it.
 
 ### Usage
 
@@ -244,11 +247,12 @@ $ pisar запись.ogg
 Так, значит, я могу уже говорить, да? Ну, буду говорить всякую фигню или как.
 ```
 
-Под капотом — [GigaAM v3](https://github.com/salute-developers/GigaAM) от команды
-GigaChat, лучшая на сегодня открытая модель для русского языка. Она переведена
-в формат ONNX и сжата до int8, поэтому работает на обычном сервере без видеокарты
-и весит 309 МБ вместо гигабайта (204 МБ в архиве). Ядро умеет и GigaAM v4,
-если ее файлы лежат в папке модели, подробности в граблях ниже.
+Под капотом [GigaAM v4](https://huggingface.co/ai-sage/GigaAM-v4) от команды
+GigaChat: понимает английскую речь на уровне больших современных моделей, русский
+тоже стал точнее, чем в v3. Она переведена в формат ONNX и сжата до int8, поэтому
+работает на обычном сервере без видеокарты и весит 242 МБ вместо гигабайта (164 МБ
+в архиве). Прежняя GigaAM v3 по-прежнему поддерживается: установщик принимает
+`--v3`, а папка с v3 работает как раньше.
 
 ### Одно ядро, три оболочки
 
@@ -302,7 +306,9 @@ Ubuntu 22.04 и 24.04. Ставит окружение в `/opt/giga-pisar`, с�
 curl -fsSL .../install.sh | bash -s -- --service
 ```
 
-Другая папка — `bash install.sh ~/giga-pisar`.
+Другая папка — `bash install.sh ~/giga-pisar`. Прежняя модель:
+`bash install.sh --v3`. Уже стоит с v3? Ничего не меняется, пока не запустите
+установщик снова: он добавит v4 рядом с v3, и ядро перейдёт на неё.
 
 ### Использование
 
